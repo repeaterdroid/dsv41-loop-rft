@@ -29,6 +29,10 @@ Both published adapters use the pure `sushi-dsv41-loop-v1` bundle format (`loop.
 
 ### 2.1. 3-Seed LiveCodeBench v6 (`all33 @high`, `t=1.0`, `top_p=1.0`, `32K` cap, `c=8`, `99` runs/arm)
 
+![Round 1 LiveCodeBench v6 Accuracy Gains](assets/chart1_lcb_accuracy_breakdown.png)
+
+![Accuracy vs. Latency Pareto Frontier](assets/chart2_pareto_accuracy_vs_latency.png)
+
 All model-written solutions were graded inside an ephemeral, zero-network, read-only, unprivileged Docker container (`--network=none --read-only --cap-drop=ALL --pids-limit=64 --memory=512m --user 65534:65534`). Every arm was evaluated on the same `8× CMP 170HX` (`160 W`) node with seeds `{42, 100, 2026}`. Exact summary and paired comparison JSONs live in [`results/`](results/).
 
 | Arm | `all33` Pass@1 | Seeds (`42 / 100 / 2026`) | `lcb20` (`60`) | `R13` Hard (`39`) | Any / All-3 (`/33`) | `32K` Caps | Non-Cap Acc | Non-Cap `empty` | Mean Tok | Mean Wall | Med Wall | `p90` Wall | LCB `τ` |
@@ -42,6 +46,8 @@ All model-written solutions were graded inside an ephemeral, zero-network, read-
 | **`ours_v2` `T=2 ω=0.3`** | `71/99` (`71.72%`) | `22 / 25 / 24` | `43/60` (`71.7%`) | `24/39` (`61.5%`) | `30 / 15` | `16` | `71/83` (`85.5%`) | `4` | `16,195` | `240.5s` | `248.7s` | `492.5s` | `2.462` |
 
 ### 2.2. Full GSM8K (`1,319`), DSpark Speculative Acceptance (`/metrics`), and Retention Gate
+
+![Failure Anatomy, GSM8K Retention & DSpark Speculative Speed](assets/chart3_failure_modes_and_retention.png)
 
 | Arm | Full GSM8K (`1,319`) | GSM8K Wall / Tok/s | GSM8K `τ` | DSpark `c=1` `τ` (`tok/s`) | DSpark `c=4` `τ` (`tok/s`) | DSpark `c=8` `τ` (`tok/s`) | Retention (`6` checks) |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -140,6 +146,8 @@ Both `t1_ctrl` (`GPUs 0–3`) and `t2_loop` (`GPUs 4–7`) were trained **fresh 
 | **Wall-Clock / Step Speed** | **`129.1 min`** (`25.83 s/step`), `160 W` cap | **`148.4 min`** (`29.67 s/step`, `49–67 / 81.9 GiB`), `160 W` cap |
 
 ### 3.4. Training Curves (`t1_ctrl` vs `t2_loop`, 50-Step Buckets)
+
+![Round 1 Training Dynamics & Problem-Level Hard Wins](assets/chart4_training_curves_and_r13_wins.png)
 
 Across every single 50-step window on identical shuffled sequences, `t2_loop` achieved consistently lower cross-entropy than `t1_ctrl` (`-0.007` to `-0.012` nats), `early_think` penalty stayed at `0.00000`, the residual gate `gs` opened smoothly from `0.0000 → 0.0038`, and the loop step ratio `sr` converged cleanly around `0.22–0.25`:
 
@@ -254,6 +262,7 @@ In Round 1 (`≤8K` traces, `300` steps), **10 of `ours_v2 T=2 ω=0.0`'s 13 tota
 ## 6. Repository Layout
 
 - `adapters/` — `loop.json`, `core/adapter_config.json`, `coda/adapter_config.json`, and `SHA256SUMS.txt` for both published Round 1 v2 bundles (weights hosted as Release `v1.0-round1` assets).
+- `assets/` — High-DPI (`2×` retina) comparison charts covering LiveCodeBench v6 gains, Accuracy vs. Latency Pareto frontier, failure anatomy / GSM8K / DSpark throughput, and Round 1 training dynamics + hard-problem wins.
 - `results/` — Exact JSON summaries (`lcb_*_summary.json`, `compare_*.json`, `gsm8k_all_arms_summary.json`, `*_dspark.json`, `*_retention.json`) for all 7 evaluated arms.
 - `scripts/` — [`download_adapters.sh`](scripts/download_adapters.sh), [`verify_bundle.py`](scripts/verify_bundle.py), and [`retention_probe.py`](scripts/retention_probe.py).
 
