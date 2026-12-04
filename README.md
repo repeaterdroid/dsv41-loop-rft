@@ -73,7 +73,9 @@ All three v2 arms passed **6/6** checks in [`scripts/retention_probe.py`](script
 
 ---
 
-## 3. Architecture & Fast v2 Training Pipeline
+## 3. Round 1 Training Details
+
+### 3.1. Architecture & Fast v2 Training Pipeline
 
 ```mermaid
 flowchart LR
@@ -102,29 +104,77 @@ flowchart LR
     D --> CE
 ```
 
-### 3.1. Why `ours_v2 T=2 (ω=0.0)` Beats Both Matched `T=1 CTRL` and Upstream `r5a T=2`
+### 3.2. Round 1 Dataset Composition (`<= 8K`, Zero Truncation, Zero Contamination)
 
-In our Stage 0 baseline reproduction, upstream `r5a T=2 ω=0.0` (`78/99`) actually trailed its own `T=1 CONTROL` (`82/99`) by `-4.04pp` and dropped to `25/39 (64.1%)` on `R13`. Our Round 1 v2 training reversed that completely (`86/99` vs `83/99`, **`33/39 = 84.6%`** on `R13`, **`96.6%` non-cap accuracy**) via five coordinated changes:
+We constructed an `8K`-capped dataset (`drop_not_truncate=True`, `0` encode errors, `0` contaminated examples, `100%` EOS-terminated, `<think>...</think>` reasoning spans preserved verbatim) anchored by **319 verified on-policy shortest-correct RFT traces** generated directly from Stock DeepSeek-V4.1-Flash (`190` Docker-verified coding solutions + `129` SymPy-verified math solutions), oversampled `2×` in the cache manifest (`1,124` unique train / `115` val → **`1,412` manifest entries**, **`3,532,941` effective tokens**; sequence lengths `min=37, p50=1,663, p90=6,381, max=8,171`).
 
-1. **100% Intact On-Policy RFT + Fixed `<think>` Preservation:** Generated `319` Docker-verified shortest-correct on-policy traces (`190` code + `129` math) directly from Stock DeepSeek-V4.1-Flash, combined with verified coding/math and KL-only chat (`1,412` manifest entries, `3.53M` effective tokens up to `8K` with `2×` on-policy RFT oversampling). Preserved `<think>...</think>` reasoning spans verbatim (`100%` EOS-terminated, `0` truncated).
-2. **Pre-Cached Stock Top-128 Sparse KL (`λ=0.2`) + KL-Only Chat Retention:** Exported exact Stock top-128 logprobs + `p(</think>)` + `p(EOS)` sidecars (`2.1 GB`) alongside the L20 cache, anchoring general behavior and preserving DSpark speculative acceptance (`τ = 4.205` at `c=1`, `3.705` at `c=8` — `+7.4%` faster decode than `r5a T=2`). Chat rows (`sft_chat`) take KL loss only (`is_retention=True`, zero CE overwrite).
-3. **3-Way AdamW Parameter Groups:** Differentiated learning rates let the loop entry gate open cleanly in `300` steps without perturbing the core/coda LoRA:
-   - Core + Coda LoRA (`rank=16, scale=2.0`, `wq_a/wq_b/wkv/wo_a/wo_b/shexp_w1/w3/w2`): `lr = 3e-5`, `wd = 0.01`
-   - Entry mixer projections (`entry.p1.{a,b}`): `lr = 1e-4` (`3.33×`), `wd = 0.01` → learned `entry.p1.b` L2 `= 1.4036`
-   - Entry gates (`entry.p1.{gm,gs}`): `lr = 6e-4` (`20×`), **`wd = 0.0`** → learned `entry.p1.gs` L2 `= 1.3378`, `abs_mean = 0.0075`
-4. **Early-`</think>` Guard (`early_think_weight=0.5`):** Penalized premature `</think>` probability spikes inside the first `1024` tokens of reasoning traces (`th` converged to `0.00000`, `0` non-cap empty stops at `ω=0.0`).
-5. **Trained Pure `T=2` (and Matched `T=1 CTRL`) Side-by-Side from Fresh Stock Init (`300` steps, `grad_accum=4`):** Across the final 50 matched steps, `t2_loop` converged to `ce=0.4796` vs `t1_ctrl`'s `ce=0.4890` (`-0.0094` nats), `kl=0.0587` vs `0.0515`.
+| Domain Bucket | Unique (Train / Val) | Manifest Entries | Effective Tokens | Mean Seq Len | Mean Asst Tok | `p50 / p90 / max` | `<think>` Rows | Loss Mode |
+|---|---:|---:|---:|---:|---:|---|---:|---|
+| **`rft_code`** *(on-policy, Docker)* | `190` (`171 / 19`) | `342` (`2×`) | `864,058` | `2,526.5` | `1,921.4` | `1,983 / 5,098 / 6,656` | `190/190` (`100%`) | CE + Stock KL + Early-Think |
+| **`rft_math`** *(on-policy, SymPy)* | `129` (`117 / 12`) | `234` (`2×`) | `614,594` | `2,626.5` | `2,470.7` | `2,382 / 4,882 / 6,815` | `129/129` (`100%`) | CE + Stock KL + Early-Think |
+| **`sft_code`** *(verified code CoT)* | `220` (`200 / 20`) | `200` (`1×`) | `1,005,086` | `5,025.4` | `4,321.7` | `5,001 / 7,713 / 8,171` | `220/220` (`100%`) | CE + Stock KL + Early-Think |
+| **`sft_agentic`** *(DSML tools)* | `260` (`240 / 20`) | `240` (`1×`) | `396,002` | `1,650.0` | `899.5` | `1,342 / 3,351 / 5,736` | `1/260` | CE + Stock KL |
+| **`sft_math`** *(concise math)* | `160` (`144 / 16`) | `144` (`1×`) | `93,108` | `646.6` | `586.6` | `581 / 1,163 / 2,062` | `0/160` | CE + Stock KL |
+| **`sft_long_ctx`** *(long context)* | `80` (`72 / 8`) | `72` (`1×`) | `494,614` | `6,869.6` | `200.5` | `6,863 / 6,957 / 7,453` | `0/80` | CE + Stock KL |
+| **`sft_chat`** *(retention anchor)* | `200` (`180 / 20`) | `180` (`1×`) | `65,479` | `363.8` | `322.1` | `299 / 692 / 2,414` | `0/200` | **KL-only (`CE = 0`)** |
+| **Total** | **`1,239` (`1,124 / 115`)** | **`1,412`** | **`3,532,941`** | `2,502.1` | — | `1,663 / 6,381 / 8,171` | `540` | — |
 
-### 3.2. Fast v2 SM80 Training Engine (`2.4×` Speedup, `0.00e+00` Parity)
+- **Offline Boundary-20 (`L0–20`) NVMe Cache:** `36` safetensors shards (`128 GB`) exported from the frozen `476 GB` MXFP4/MXFP8 base (`StemRunner` `[4,6,5,6]` split + 24-thread `os.pread` + `POSIX_FADV_RANDOM` Engram lookup at `305K` cold rows/s / `1,180 tok/s`).
+- **Pre-Cached Stock Top-128 KL Sidecars:** `36` matching `stock_shard_*.safetensors` files (`~2.1 GB`, exported at `~1,800 tok/s`) storing exact Stock top-128 log-probabilities (with residual tail-mass KL accounting), `p(</think>)`, and `p(EOS)` — eliminating the redundant Stock `L24–39` forward pass and second `129,280`-vocab softmax on every step.
 
-Training a `476 GB` MoE tail on `160 W` CMP 170HX cards (4 GPUs per arm, running `T=1 CTRL` on GPUs `0–3` and `T=2` on GPUs `4–7` simultaneously) initially took `~64–66 s/step`. Re-engineering the trainer brought it down to **`25.8 s/step` (`T=1`)** and **`29.7 s/step` (`T=2`)** (`2.2–2.6×` faster, `300` steps in `129–148 min`) with verified `0.00e+00` loss and gradient parity against serial execution:
+### 3.3. Hyperparameters, Optimizer & Side-by-Side Configuration
 
-- **True 4-GPU 1F1B Micro-Batch Pipelining (`[5,5,5,4]` stage split):** Balanced VRAM across GPUs `4–7` (`49–67 / 81.9 GiB`, zero OOMs) with Stage-0 activation checkpointing and adaptive `ckpt_above_seqlen=1536`.
-- **Fused SM80 Triton W4A16 MXFP4 Grouped GEMMs:** Pure-GPU zero-sync tile table + fused `_mxfp4_grouped_nt` / `_mxfp4_grouped_nn` Triton kernels for routed MoE experts, saving `gate/up` activations in-memory for `m_tot <= 12288`.
+Both `t1_ctrl` (`GPUs 0–3`) and `t2_loop` (`GPUs 4–7`) were trained **fresh from Stock initialization** in parallel on the exact same NVMe cache, seed (`42`), data ordering, and loss weights:
+
+| Parameter | `dsv41-loop-r1-t1-ctrl` (`T=1 CONTROL`) | `dsv41-loop-r1-t2-loop` (`T=2 LOOP`) |
+|---|---|---|
+| **Loop Depth / Control** | `control=True`, `fixed_depth=1` | `control=False`, `fixed_depth=2` |
+| **Trainable Layers** | Core `L24–35` + Coda `L36–39` (16 layers) | Entry `p1` (`L24`) + Core `L24–35` + Coda `L36–39` |
+| **LoRA Config** | `rank=16`, `scale=2.0` (`alpha=32`), 8 targets (`wq_a, wq_b, wkv, wo_a, wo_b, shexp_w1, shexp_w3, shexp_w2`) | Identical (`360` core tensors + `120` coda tensors) |
+| **Entry Mixer (`entry.p1`)** | Inactive / zeroed (`control=True`) | `entry_rank=128`, `hidden=5120`, `hc_mult=4` (`a, b, gm, gs`) |
+| **Steps / Batch / Effective** | `300` steps, `batch_size=1`, `grad_accum=4` (`1,200` sequences ≈ `0.85` epoch) | Identical (`300` steps, `1,200` sequences) |
+| **3-Way AdamW LRs** | LoRA `3.0e-5` (`wd=0.01`) | LoRA `3.0e-5` (`wd=0.01`), Entry mixer `a,b`: `1.0e-4` (`3.33×`, `wd=0.01`), Entry gates `gm,gs`: `6.0e-4` (`20×`, **`wd=0.0`**) |
+| **Schedule / Clip / Betas** | `20`-step linear warmup → cosine decay to `3.0e-6`, `betas=(0.9, 0.95)`, `max_grad_norm=1.0` | Identical |
+| **Regularization & Guards** | `kl_weight=0.2` (Stock top-128), `kl_only_domains=sft_chat`, `early_think_weight=0.5`, `short_trace_think_cutoff=1024`, `loss_chunk_size=512` | Identical (`contraction=0`, `cd_consistency=0`, `halting=0`) |
+| **Pipeline & Activation Ckpt** | 4-GPU 1F1B `[5,5,5,4]` on GPUs `0–3`, Stage-0 ckpt + `ckpt_above_seqlen=1536` | 4-GPU 1F1B `[5,5,5,4]` on GPUs `4–7`, Stage-0 ckpt + `ckpt_above_seqlen=1536` |
+| **Wall-Clock / Step Speed** | **`129.1 min`** (`25.83 s/step`), `160 W` cap | **`148.4 min`** (`29.67 s/step`, `49–67 / 81.9 GiB`), `160 W` cap |
+
+### 3.4. Training Curves (`t1_ctrl` vs `t2_loop`, 50-Step Buckets)
+
+Across every single 50-step window on identical shuffled sequences, `t2_loop` achieved consistently lower cross-entropy than `t1_ctrl` (`-0.007` to `-0.012` nats), `early_think` penalty stayed at `0.00000`, the residual gate `gs` opened smoothly from `0.0000 → 0.0038`, and the loop step ratio `sr` converged cleanly around `0.22–0.25`:
+
+| Steps | `t1_ctrl` Loss / CE / KL | `t1_ctrl` `dt` | `t2_loop` Loss / CE / KL | `t2_loop` `ΔCE` vs `t1` | `t2_loop` `th` | `t2_loop` `gs` (end) | `t2_loop` `sr` | `t2_loop` `dt` | LR (end) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `1–50` | `0.5363 / 0.5320 / 0.0217` | `26.69s` | `0.5256 / 0.5204 / 0.0258` | **`-0.0116`** | `0.00000` | `0.0023` | `0.179` | `30.96s` | `2.93e-5` |
+| `51–100` | `0.4830 / 0.4754 / 0.0378` | `24.42s` | `0.4742 / 0.4644 / 0.0488` | **`-0.0110`** | `0.00000` | `0.0030` | `0.247` | `28.26s` | `2.50e-5` |
+| `101–150` | `0.4993 / 0.4900 / 0.0464` | `28.39s` | `0.4914 / 0.4811 / 0.0517` | **`-0.0089`** | `0.00000` | `0.0034` | `0.237` | `32.36s` | `1.82e-5` |
+| `151–200` | `0.4860 / 0.4766 / 0.0472` | `22.88s` | `0.4786 / 0.4678 / 0.0538` | **`-0.0088`** | `0.00000` | `0.0036` | `0.244` | `26.80s` | `1.08e-5` |
+| `201–250` | `0.4651 / 0.4560 / 0.0456` | `26.84s` | `0.4593 / 0.4492 / 0.0508` | **`-0.0068`** | `0.00000` | `0.0037` | `0.219` | `31.00s` | `5.15e-6` |
+| `251–300` | `0.4993 / 0.4890 / 0.0515` | `25.75s` | `0.4913 / 0.4796 / 0.0587` | **`-0.0094`** | `0.00000` | `0.0038` | `0.247` | `28.67s` | `3.00e-6` |
+
+### 3.5. Learned Weight Diagnostics (`ours_v2` vs Upstream `r5a`)
+
+| Adapter | Core `lora_b` Mean / Max L2 | Coda `lora_b` Mean / Max L2 | `entry.p1.b` L2 (`abs_mean`) | `entry.p1.gm` L2 (`abs_mean`) | `entry.p1.gs` L2 (`abs_mean`, `max`) |
+|---|---:|---:|---:|---:|---:|
+| **`ours_v2 T=1 CTRL`** | `0.1152 / 0.4901` | `0.1129 / 0.4891` | `0.0000` (`0.00000`) | `28.6219` (`0.20000`) | `0.0000` (`0.00000`, `0.00000`) |
+| **`ours_v2 T=2 LOOP`** | `0.0934 / 0.4151` | `0.1020 / 0.4524` | **`1.4036`** (`0.00139`) | `29.2507` (`0.20421`) | `1.3378` (`0.00750`, `0.03511`) |
+| **`r5a` *(upstream, 400 steps)*** | `0.0737 / 0.2806` | `0.1028 / 0.3798` | `1.3928` (`0.00136`) | `3.9236` (`0.02156`) | `2.8475` (`0.01606`, `0.08389`) |
+
+Notice how our 3-way LR (`1e-4` mixer / `6e-4` gates, `wd=0.0`) moved `entry.p1.b` to virtually the exact same L2 norm (`1.4036` vs `r5a`'s `1.3928`) in 300 steps while preserving `gm ≈ 0.20` (`0.171–0.243`) and opening `gs` conservatively (`max=0.035`), which kept DSpark acceptance (`τ=4.205` at `c=1`, `τ=3.705` at `c=8`) and non-cap accuracy (`96.6%`) dramatically higher than `r5a T=2`.
+
+### 3.6. Verification Gates & Fast v2 SM80 Engine Engineering (`2.4×` Speedup)
+
+Before training, the trainer passed two strict correctness gates:
+- **Blocker 1 Trainer/Serving Parity Gate:** Verified the MXFP4/MXFP8 trainer forward pass against live EXL3 `2.9-bpw` vLLM serving traces (`97.4–98.1%` top-1 agreement, `100%` top-5 agreement).
+- **CUDA Test & 1F1B Gradient Parity Gate:** `30/30` CUDA unit tests passed (`0` skips), and real 2-GPU CUDA 1F1B execution matched serial execution with **`loss_diff = 0.00e+00`** and **`max_grad_diff = 0.00e+00`** on both `T=1 CTRL` and `T=2 LOOP`.
+
+Training a `476 GB` MoE tail on `160 W` CMP 170HX cards initially ran at `~64–66 s/step`. Re-engineering the trainer cut step time to **`25.83 s/step` (`T=1`)** and **`29.67 s/step` (`T=2`)** (`2.2–2.6×` speedup):
+- **True 4-GPU 1F1B Micro-Batch Pipelining (`[5,5,5,4]` stage split):** Eliminated the 75% serial pipeline bubble across 4 GPUs per arm with Stage-0 activation checkpointing and adaptive `ckpt_above_seqlen=1536` (`49–67 / 81.9 GiB` VRAM, zero OOMs).
+- **Fused SM80 Triton W4A16 MXFP4 Grouped GEMMs:** Pure-GPU zero-sync tile table + fused `_mxfp4_grouped_nt` / `_mxfp4_grouped_nn` Triton kernels for routed MoE experts, caching `gate/up` activations in-memory for `m_tot <= 12288`.
 - **Fused 20-Iteration 4×4 Sinkhorn Triton Kernel + BF16 Tensor-Core Sparse MLA & Indexer:** Eliminated Python loop overhead across 19 tail mHC blocks.
 - **24-Thread `os.pread` + `POSIX_FADV_RANDOM` Engram Cache Reader:** Replaced `QD=1` `mmap` random faults (`105 tok/s`) with `305K` cold rows/s (`1,180 tok/s` combined L0–20 cache export).
 
-### 3.3. Why `LoopCD-Hidden` (`ω=0.3`) Fails at `T=2`
+### 3.7. Why `LoopCD-Hidden` (`ω=0.3`) Fails at `T=2`
 
 Both `r5a T=2 ω=0.3` (`5` non-cap `empty=True`) and `ours_v2 T=2 ω=0.3` (`4` non-cap `empty=True`, `86/99 → 71/99`, `p=0.0118` vs `T=1 CTRL`) exhibit the exact same failure signature: `finish_reason=stop`, `content_chars=0`, immediately after `</think>` with thousands of reasoning tokens intact. Extrapolating `h_2 + 0.3(h_2 - h_1)` at inference time occasionally amplifies the stopping/EOS subspace and perturbs deep-pass calibration (`non-cap acc: 96.6% → 85.5%`). Serving `T=2` at **`ω=0.0`** eliminates every empty stop while delivering the highest score of all 7 arms.
 
