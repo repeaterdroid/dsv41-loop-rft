@@ -1,0 +1,10 @@
+96f73dbea37323f48b14d6ec7842c39e261cec67f53b5c0558532076ca55025c  dsv41-loop-r1-t2-loop.tar.gz
+06d6b20f5f54c4f5887cac36e4d072e5b49ad2cbf59b1307d129d225f9a63ba4  dsv41-loop-r1-t1-ctrl.tar.gz
+1236336ac29f36557bf3a1d442b547927379a12753012c4927159ada0d833766  dsv41-loop-r1-t2-loop/loop.json
+407c7134de0eaaa295c73cab2970b9446d1e99aecb02fb8167fc37ba5ea71349  dsv41-loop-r1-t2-loop/entry.safetensors
+f4f72e26890230095fded805509ae464a70c7402628b2fe43050c1a4ea8c75b2  dsv41-loop-r1-t2-loop/core/adapter.safetensors
+81706cc53db69705ff9faab87b3a6a87119bd230c4d80b088a824a81c6166354  dsv41-loop-r1-t2-loop/coda/adapter.safetensors
+5408e6cb8f096ec64fa03af508d1d3059f56b9a30b993c201fded429e3d31e80  dsv41-loop-r1-t1-ctrl/loop.json
+a52911c2c1e3b150acc34cc9c268c99a866e99bc454742302312ca52cfd04390  dsv41-loop-r1-t1-ctrl/entry.safetensors
+416203cc08f70d2a9e48be6719e7360b82494bfa014ac780e497c404853228aa  dsv41-loop-r1-t1-ctrl/core/adapter.safetensors
+c69a8e1cca4474cfeed81aba4f589b1798d8c8c6c2eb99668fc1e530f02a9751  dsv41-loop-r1-t1-ctrl/coda/adapter.safetensors

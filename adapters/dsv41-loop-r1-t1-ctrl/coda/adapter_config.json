@@ -1,0 +1,21 @@
+{
+  "adapter_layers": [
+    36,
+    37,
+    38,
+    39
+  ],
+  "wo_a_groups": 8,
+  "targets": [
+    "wq_a",
+    "wq_b",
+    "wkv",
+    "wo_a",
+    "wo_b",
+    "shexp_w1",
+    "shexp_w3",
+    "shexp_w2"
+  ],
+  "lora_rank": 16,
+  "lora_scale": 2.0
+}

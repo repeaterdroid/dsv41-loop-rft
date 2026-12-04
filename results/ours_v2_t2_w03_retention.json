@@ -1,0 +1,101 @@
+{
+  "arm": "ours_v2_t2_w03",
+  "model": "dsv41-loop",
+  "passed": 6,
+  "total": 6,
+  "all_passed": true,
+  "checks": [
+    {
+      "id": "tool_call_weather",
+      "passed": true,
+      "wall_s": 0.364,
+      "tool_calls": [
+        {
+          "id": "chatcmpl-tool-a6fcacdb432a0f71",
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "arguments": "{\"city\": \"Tokyo\", \"unit\": \"celsius\"}"
+          }
+        }
+      ],
+      "parsed_args": {
+        "city": "Tokyo",
+        "unit": "celsius"
+      },
+      "content_preview": ""
+    },
+    {
+      "id": "tool_call_search_files",
+      "passed": true,
+      "wall_s": 0.413,
+      "tool_calls": [
+        {
+          "id": "chatcmpl-tool-9968bf2e2c9c1bf7",
+          "type": "function",
+          "function": {
+            "name": "search_files",
+            "arguments": "{\"pattern\": \"LoopedTailModel\", \"max_results\": 5, \"case_sensitive\": true}"
+          }
+        }
+      ],
+      "parsed_args": {
+        "pattern": "LoopedTailModel",
+        "max_results": 5,
+        "case_sensitive": true
+      },
+      "content_preview": ""
+    },
+    {
+      "id": "strict_json_raw",
+      "passed": true,
+      "wall_s": 0.228,
+      "parsed": {
+        "language": "Rust",
+        "year": 2010,
+        "tags": [
+          "systems programming",
+          "memory safety",
+          "concurrency"
+        ]
+      },
+      "raw": "{\"language\": \"Rust\", \"year\": 2010, \"tags\": [\"systems programming\", \"memory safety\", \"concurrency\"]}"
+    },
+    {
+      "id": "json_with_thinking",
+      "passed": true,
+      "wall_s": 0.445,
+      "has_reasoning": true,
+      "parsed": {
+        "items": [
+          {
+            "name": "2",
+            "prime": true
+          },
+          {
+            "name": "4",
+            "prime": false
+          },
+          {
+            "name": "7",
+            "prime": true
+          }
+        ]
+      },
+      "raw": "{\"items\":[{\"name\":\"2\",\"prime\":true},{\"name\":\"4\",\"prime\":false},{\"name\":\"7\",\"prime\":true}]}"
+    },
+    {
+      "id": "chat_no_think_leak",
+      "passed": true,
+      "wall_s": 0.396,
+      "leaked_tag": false,
+      "content_preview": "HTTPS uses asymmetric encryption to securely exchange a shared secret key between the client and server. It then uses symmetric encryption with that key for faster, efficient data transmission."
+    },
+    {
+      "id": "chat_multiturn_recall",
+      "passed": true,
+      "wall_s": 0.128,
+      "raw": "Saffron"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+*.tar.gz
+*.safetensors
+*.pt
+downloaded_adapters/
+__pycache__/
+*.pyc
+.DS_Store
