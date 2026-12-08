@@ -340,7 +340,7 @@ Three forensic dataset principles govern Round 2 curation:
 
 ---
 
-### 5.4. 5-Stage Post-Training Pipeline (`Phase 1` → `Unified Phase 2` → `Step-RPO` `π₁` → `Outer Iter-2` `π₂` → `192K` YaRN)
+### 5.4. 4-Stage Post-Training Pipeline (`Phase 1` → `Unified Phase 2` → `Step-RPO` `π₁` → `Outer Iter-2` `π₂`, With `RPO` Strictly Last)
 
 1. **Stage 2A — Phase 1 Single-Pass Domain Specialist (`T = 1`, `core_p0` + `coda`, `600` Steps):**
    - Trained on `torchrun --nproc_per_node=8` (`DP=2 × PP=4` `[4,5,5,5]`, `grad_accum = 24` with intra-step cross-bucket/cross-domain interleaving = `48` sequences/step, `lr = 3.0e-5 → 3.0e-6`, `warmup = 60`, `0.2` exact Stock KL).
@@ -354,8 +354,7 @@ Three forensic dataset principles govern Round 2 curation:
 4. **Stage 2D — Self-Play Outer Iteration 2: `ReST^EM` + `Adaptive-G (2 → 6)` Same-Policy `Group/Step-RPO` (`π₁ → π₂`):**
    - Serves `π₁` (`cd_omega = 0.0`) over the `~1,800`-task frontier hard pool (tasks where unhinted Stock scored `0/2`, replacing earlier clue-assisted solves with pure unhinted `π₁` discoveries), exports `L20` shards **only** for new solves (`~0.8 TiB`), and merges a **zero-copy `50/50` `[New Solves + 9-Domain Iter-1 Replay]` manifest** (preventing `0.2` Stock KL drift on unrepresented domains with `0` replay re-export cost).
    - Runs `130`-step continuation SFT (`lr = 1.2e-5`, `gate_lr_mult = 3.0`, frozen `core_p0 + coda`) + `80`-step same-policy `π₁`-vs-`π₁` `Group/Step-RPO` (`lr = 8.0e-6`, `gate_lr_mult = 2.0`), promoting `π₂` over `π₁` only if it passes a **monotonic 3-seed paired sign-flip gate** (`0` downside risk).
-5. **Stage 2E — Post-Benchmark `64K → 192K` YaRN RoPE Ultra-Long-Context Extension (`gt64k`):**
-   - Because `DeepSeek-V4.1-Flash-1017` supports `256K` native context (`max_model_len = 262,144`) with `65,536` (`64K`) as the `original_max_position_embeddings` crossover where YaRN RoPE scaling engages, a post-evaluation `50–60` step low-LR (`lr = 2.0e-6`) extension pass on `1 × PP=8` (`[4,2,2,2,2,2,2,3]`) over `~350` `64K–192K` trajectories (uncompacted `30–50`-turn SWE/RE marathons, whole-codebase/disassembly synthesis, and `25%` `KL-only` YaRN RULER/RAG anchors blended `50/50` zero-copy with `<64K` `L20` shards) calibrates `r=64` attention LoRAs into the `128K–192K` regime without risking `≤64K` benchmark gains.
+   - **Pre-RPO `128K+` Long-Context Gate (Avoiding Post-RL SFT Margin Washout):** In `DeepSeek-V4.1-Flash-1017`, global KV is `100%` frozen YOCO from `L20` (`kv_source_layer_ids = [2, 8, 14, 20]`), `12 / 16` tail layers (`L25–39`) are `128`-token local SWA, the `L24/28/32/36` Sparse MLA Indexer carries `0` LoRA, and `448 / 512` (`87.5%`) of MLA query dims are unrotated `qk_nope`. Rather than running a post-RL SFT tail (which would erode `Step-RPO` preference margins and re-inflate length priors), `π₁` is probed directly on `RULER 128K` before Stage 2D; only if `128K` retrieval dips is a compact `64K–128K` slice (`loss_mask = 1` strictly on concise final turns + `KL-only` anchors) folded into Stage 2D's **Continuation SFT**—keeping **`Group/Step-RPO` strictly as the final weight update**.
 
 ---
 
