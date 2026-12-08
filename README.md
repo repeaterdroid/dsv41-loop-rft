@@ -340,7 +340,7 @@ Three forensic dataset principles govern Round 2 curation:
 
 ---
 
-### 5.4. 4-Stage Post-Training Pipeline (`Phase 1` → `Unified Phase 2` → `Step-RPO` `π₁` → `Outer Iter-2` `π₂`)
+### 5.4. 5-Stage Post-Training Pipeline (`Phase 1` → `Unified Phase 2` → `Step-RPO` `π₁` → `Outer Iter-2` `π₂` → `192K` YaRN)
 
 1. **Stage 2A — Phase 1 Single-Pass Domain Specialist (`T = 1`, `core_p0` + `coda`, `600` Steps):**
    - Trained on `torchrun --nproc_per_node=8` (`DP=2 × PP=4` `[4,5,5,5]`, `grad_accum = 24` with intra-step cross-bucket/cross-domain interleaving = `48` sequences/step, `lr = 3.0e-5 → 3.0e-6`, `warmup = 60`, `0.2` exact Stock KL).
@@ -359,7 +359,21 @@ Three forensic dataset principles govern Round 2 curation:
 
 ---
 
-### 5.5. Systems Engineering Enabling `5.90 TiB` / `64K` Training on `8× CMP 170HX` (`1,280 W` Cap)
+### 5.5. Latent Loop Refinement vs. Tokenized `<think>` Compression
+
+In Round 1 (`T=2, ω=0.0`), recurrent looping already reduced `32K` token cap-hits by **`37.5%` vs. Stock (`16 → 10`)**, even though Round 1 trained with SFT-only losses and `short_trace_think_cutoff = 1024` (which masked out positive `</think>` gradients on `< 1,024`-token turns). In Round 2 (`sushi-dsv41-loop-v2`), two balanced optimization forces govern how latent passes (`T = 2, 3` vs. `T = 1` at matched reasoning effort) compress wasted `<think>` tokens without collapsing valid derivations:
+
+1. **Where `T = 2, 3` Compresses `<think>` Tokens & Episode Turns (`~15–30%` Reduction on Hard Search/Agentic Tasks):**
+   - **Multi-Turn Hypothesis Accuracy Eliminates Wasted Recovery Turns (`75%+` of Corpus):** In `10–20`-turn reverse-engineering and systems-SWE episodes, token bloat is dominated by flawed early hypotheses (e.g., misidentifying a struct, vtable, or MMIO register offset on Turn 4 and burning `4–6` extra shell turns × `1,500+` `<think>` tokens debugging downstream symptoms). Refining ABI, opcode, and state invariants across latent passes `p = 0 → 1 → 2` *before* emitting each DSML tool call eliminates entire error-recovery turns (`4K–10K` fewer `<think>` tokens per solved episode).
+   - **Fork-Token Disambiguation Suppresses Verbalized Backtracking:** Long `20K–32K` single-turn `<think>` chains on frontier algorithmic and STEM problems consist primarily of dead-end search branches followed by `"Wait, let me reconsider..."` self-correction spirals rather than linear proofs. Higher pass-`2/3` accuracy at uncertain fork tokens avoids entering dead-end branches, reaching a verified conclusion and triggering `</think>` thousands of tokens before the cap.
+   - **Direct Anti-Bloat Preference Supervision (`Step-RPO` + `cutoff = 128` + Best-of-2 `shortest_correct`):** Lowering `short_trace_think_cutoff` from `1024 → 128` restores positive `</think>` termination gradients on concise tool/RE turns, while **`309 / 1,000` (`30.9%`)** of Stage 2C `Step-RPO` pairs (`190` `anti_loop_caphit` + `119` `horizon_20turn`) explicitly pair a concise verified pass against a rambling, cap-hit, or 20-turn-timeout failure on the **identical prompt and effort** under length-unbiased nats-per-token `RPO` (`β = 2.0`)—directly rewarding `T = 2, 3` for resolving search in latent workspace passes rather than token bloat.
+2. **Why Clean Derivations Do Not Collapse — & Controlling for Simpson's Paradox in Evaluation:**
+   - **Asymmetric Early-Stop Guard (`early_think_weight = 0.5` + `0.2` Stock KL):** Keeping $\text{ReLU}\bigl(p_{\theta}(\text{end-think}) - p_{\text{stock}}(\text{end-think})\bigr)^2$ (`0.5`) active prevents `T = 2, 3` from prematurely truncating `<think>` mid-derivation while Stock still assigns near-zero termination probability (avoiding the `ω = 0.3` empty-stop pathology documented in Section 3.7). Consequently, on straightforward single-turn problems where `T = 1` already follows a direct linear proof without backtracking, `T = 2, 3` preserves natural derivation cadence rather than artificially halving clean proofs.
+   - **Matched-Effort & Jointly-Solved Accounting:** Because `T = 2, 3` solves additional frontier tasks that genuinely require `12–18` turns or `20K+` tokens where `T = 1` fails or aborts early (just as Round 1 `T=2` solved `86/99` at `15,777` mean tokens vs. `T=1 CTRL`'s `83/99` at `15,401`), raw *solved-only* token averages suffer from survivorship / Simpson's paradox. Round 2's pre-registered evaluation therefore measures `<think>` compression strictly across **(a) all-paired tasks**, **(b) cap-hit & 20-turn-timeout rates**, and **(c) jointly-solved tasks at fixed, matched reasoning effort (`T = 1` vs. `T = 2` vs. `T = 3`)**.
+
+---
+
+### 5.6. Systems Engineering Enabling `5.90 TiB` / `64K` Training on `8× CMP 170HX` (`1,280 W` Cap)
 
 - **8-GPU Async Multi-Stream Pipelined `L20` Export (`6,050–6,165 tok/s`, `5.2×` Round 1):** Replaced synchronous single-example 4-stage execution (`2/8` GPUs active at a time, `2,068 tok/s`) with a thread-safe `IndexedCheckpoint` reader and 4-stage `Queue(maxsize=1)` + CUDA-event DMA pipeline across `2 × 4-GPU` workers (`[5,5,5,6]` Stem / `[5,5,5,4]` Tail), eliminating per-example `empty_cache()` sync barriers and driving all `8/8` GPUs simultaneously at **`98.5%` (`1,261 / 1,280 W`)** cluster power utilization under [`gpu-power-pool`](https://github.com/repeaterdroid/gpu-power-pool) (`160 W` base, `300 W` dynamic boost ceiling, `45–53 °C` core, `0` uncorrected ECC).
 - **Two-Tier Local NVMe + `5GbE` `HTTP/1.1 206 Range` Lossless `BF16` Cache Streaming:** Rather than quantizing `h_20` to `FP8`, `100K`-token `safetensors` shards spill seamlessly past local NVMe capacity over wired `5GbE` to a multi-drive `HTTP/1.1 206 Partial Content` range server (`>300 MB/s` wire throughput + local `/tmp` ring prefetching vs. `~40 MB/s` trainer consumption = **`0.0 ms` GPU I/O stall** across all `5.90 TiB`).
@@ -367,7 +381,7 @@ Three forensic dataset principles govern Round 2 curation:
 
 ---
 
-### 5.6. Zero-Overlap Held-Out Evaluation & Companion Benchmark ([`Frontier-RE-Agent-Bench v1.0`](https://github.com/repeaterdroid/frontier-re-agent-bench))
+### 5.7. Zero-Overlap Held-Out Evaluation & Companion Benchmark ([`Frontier-RE-Agent-Bench v1.0`](https://github.com/repeaterdroid/frontier-re-agent-bench))
 
 To evaluate Round 2 without benchmark saturation or agent-harness confounds, we built and open-sourced **[`Frontier-RE-Agent-Bench v1.0`](https://github.com/repeaterdroid/frontier-re-agent-bench)** (`340` air-gapped Docker tasks across a single calibrated **`100 Standard · 100 Hard · 140 Extreme`** difficulty gradient and `6` capability domains: byte-exact `-O2`/`-O3` C11, C++17 `_ZTV*`/`_ZThn` vtable, NVIDIA `SM80` `.cubin` SASS & `spirv-opt -O` shader decompilation; unmapped silicon-MMIO + XOR-masked computed-goto bare-metal firmware; `4.6K–4.9K` LOC `6+` bug polyglot systems repos; and zero-slack `15`-RPC `29`-tool transactional sagas; `340 / 340` cleanroom oracles verified, `0%` overlap with Round 2 training).
 
