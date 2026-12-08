@@ -1,10 +1,13 @@
-# DeepSeek-V4.1-Flash Recurrent-Depth Loop Adapters (`sushi-dsv41-loop-v1`)
+# DeepSeek-V4.1-Flash Recurrent-Depth Loop Adapters (`sushi-dsv41-loop-v1` & `v2`)
 
 **Base Model:** DeepSeek-V4.1-Flash-1017 (`40` layers, `5120` hidden, `4×` mHC hyper-connections, Sparse MLA + SWA + Engram; trained against `476 GB` MXFP4/MXFP8 base, served via EXL3 `2.9-bpw` hybrid + DSpark speculative decoding)  
-**Hardware:** `8× NVIDIA CMP 170HX` (`GA100` SM80, GPU 0 `64 GB`, GPUs 1–7 `80 GB`, strictly power-capped at **`160 W`**)  
-**Published Adapters ([Release `v1.0-round1`](https://github.com/repeaterdroid/dsv41-loop-rft/releases/tag/v1.0-round1)):**
+**Hardware:** `8× NVIDIA CMP 170HX` (`GA100` SM80, `624 GiB` HBM2e — GPU 0 `64 GB`, GPUs 1–7 `80 GB` — `160 W`/card baseline, `1,280 W` total cluster cap with [`gpu-power-pool`](https://github.com/repeaterdroid/gpu-power-pool) dynamic `300 W` boost pooling in Round 2)  
+**Published Round 1 Adapters ([Release `v1.0-round1`](https://github.com/repeaterdroid/dsv41-loop-rft/releases/tag/v1.0-round1)):**
 - **`dsv41-loop-r1-t2-loop`** (`T=2, ω=0.0`, `123 MB` `.tar.gz`): **`86/99 (86.87%)`** on 3-seed LiveCodeBench v6 (`all33 @high`) — **`+7.07pp`** over Stock, **`+8.08pp`** over upstream `r5a T=2`, **`+3.03pp`** (`+4/39` on `R13` hard) over matched `T=1 CONTROL`, **`96.6%` (`86/89`) non-cap accuracy**, `0` timeouts, `0` empty stops.
 - **`dsv41-loop-r1-t1-ctrl`** (`T=1 CONTROL`, `121 MB` `.tar.gz`): **`83/99 (83.84%)`** on LiveCodeBench v6 (`+4.04pp` vs Stock), **`90.37%`** full GSM8K (`1,192/1,319`, beating Stock `90.14%`), and **`0.861×` Stock wall-clock** (`179.7s` vs `208.6s`, faster on `66/99` paired runs).
+
+**Round 2 In Progress ([Section 5](#5-round-2-in-progress-pass-0-untied-dynamic-depth-loop-adapters-sushi-dsv41-loop-v2)):**
+- **`sushi-dsv41-loop-v2`** (`14,962` verified trajectories · **`137.22M` tokens** · `1K → 64K` context · `r=64` / `entry_rank=384` · **`5.90 TiB`** lossless `BF16` Boundary-20 cache): Upgrades from unadapted Pass-0 (`v1`) to **Pass-0-Untied Dynamic-Depth (`T ∈ {1, 2, 3}` from one resident bundle)** across 9 multi-turn agentic, full-spectrum reverse-engineering, software-engineering, tool-calling, and STEM reasoning domains, followed by **Prefix-Forked `Step-RPO` (`π₁`)** and **Self-Play Outer Iteration-2 `ReST^EM` (`π₂`)**, evaluated against [`Frontier-RE-Agent-Bench v1.0`](https://github.com/repeaterdroid/frontier-re-agent-bench) (`340` air-gapped Docker tasks).
 
 ---
 
@@ -250,12 +253,125 @@ python3 scripts/retention_probe.py --base-url http://127.0.0.1:8002 --model dsv4
 
 ---
 
-## 5. Round 2 Roadmap (In Progress)
+## 5. Round 2 (In Progress): Pass-0-Untied Dynamic-Depth Loop Adapters (`sushi-dsv41-loop-v2`)
 
-In Round 1 (`≤8K` traces, `300` steps), **10 of `ours_v2 T=2 ω=0.0`'s 13 total LiveCodeBench failures (`77%`) were `32K` token cap-hits** — whenever it finished within `32K` tokens, it passed **`86/89 (96.6%)`**. Round 2 is currently underway with:
-- A **`1K → 32K` full-spectrum** 100% on-policy verified dataset (`680` unique traces evenly spanning `1K–4K`, `4K–8K`, `8K–16K`, `16K–32K`, and DSML/chat retention; `0` overlap verified across all `175` LiveCodeBench v6 and `1,324` GSM8K problems).
-- **`600` training steps** (`~3.76` epochs) with `32K`-capable Stock KL sidecars and lossless block-packed `cand_20` NVMe caching.
-- Goal: cut the remaining long-horizon `32K` cap-hits and push `T=2 ω=0.0` wall-clock down near Stock while lifting both `T=1 CTRL` and `T=2 ω=0.0` Pass@1 further.
+While Round 1 validated that recurrent latent refinement (`T=2, ω=0.0`) outperforms a matched-parameter single-pass adapter (`T=1 CONTROL`) by **`+3.03pp` overall and `+10.2pp` (`+4/39`) on `R13` hard problems** using only `≤ 8K` single-turn traces (`3.53M` tokens), **10 of Round 1's 13 LiveCodeBench failures (`77%`) were `32K` token cap-hits** (`96.6%` non-cap accuracy), and Round 1 covered neither `16K–64K` multi-turn agentic execution nor systems-level reverse engineering.
+
+**Round 2 (`sushi-dsv41-loop-v2`)** scales post-training by **`38.8×` in token volume (`137.22M` tokens across `14,962` verified trajectories)**, **`8×` in sequence length (`1K → 64K`)**, and **`4×` in LoRA rank (`r=64`, `entry_rank=384`)**, while introducing a **Pass-0-Untied recurrent architecture** capable of serving **`T ∈ {1, 2, 3}` dynamically from a single adapter bundle**.
+
+### 5.1. Round 1 → Round 2 Scaling Overview
+
+| Dimension | Round 1 (`sushi-dsv41-loop-v1`, Published) | Round 2 (`sushi-dsv41-loop-v2`, Active Run) | Scale / Upgrade |
+|---|---|---|---|
+| **Encoded Dataset (`Train / Val`)** | `1,239` (`1,124` train / `115` val) | **`14,962` (`14,662` train / `300` stratified val)** | **`12.1×` trajectories** |
+| **Token Volume & Context Window** | `3.53M` tokens (`max = 8,171`) | **`137.22M` tokens (`p95 = 27,308`, `max = 63,862`)** | **`38.8×` tokens · `8×` context** |
+| **Lossless `BF16` Boundary-20 Cache** | `128 GB` (`36` local NVMe shards) | **`5.90 TiB` (`6,042.4 GiB` across local NVMe + `5GbE` `HTTP 206` tier)** | **`47.2×` pure `BF16` cache** |
+| **LoRA & Residual Mixer Capacity** | `rank=16` (`alpha=32`), `entry_rank=128` (`136 MB`) | **`rank=64` (`scale=1.0` rsLoRA), `entry_rank=384` (`~500 MB`)** | **`4×` LoRA rank · `3×` mixer** |
+| **Loop Architecture & Serving Depth** | Unadapted Stock Pass-0; separate `T=1` & `T=2` bundles | **Pass-0-Untied (`core_p0` + `core_loop` + `entry.{p1,p2}`); dynamic `T ∈ {1, 2, 3}` in one bundle** | **Zero Pass-0 role entanglement** |
+| **Domain Scope** | Single-turn code/math + short DSML/chat | **9-domain multi-turn Docker RE (`50%`), SWE, Stateful Tool Sagas, STEM & `8K–32K` Retention (`50%`)** | **Full agentic `20`-turn loop** |
+| **Optimization Pipeline** | Single-stage `T=2` RFT (`300` steps) | **Phase 1 (`T=1` + QR-SVD Soup) → Unified Phase 2 (`T=2,3` + Tail EMA) → `Step-RPO` (`π₁`) → Outer Iter-2 `ReST^EM` (`π₂`)** | **4-stage SFT + process RL** |
+| **8-GPU `L20` Cache Export Speed** | `1,180 tok/s` (`160 W` static cap) | **`6,050–6,165 tok/s` (8-GPU async multi-stream pipeline + [`gpu-power-pool`](https://github.com/repeaterdroid/gpu-power-pool) `300 W` boost within `1,280 W`)** | **`~5.2×` export throughput** |
+| **Held-Out Evaluation Benchmarks** | LCB v6 (`all33`), GSM8K (`1,319`), 6-check retention | **LCB v6, GSM8K, BFCL v3, IFEval, RULER `16K–64K` + [`Frontier-RE-Agent-Bench v1.0`](https://github.com/repeaterdroid/frontier-re-agent-bench) (`340` tasks)** | **Bare-loop + Antigravity parity** |
+
+---
+
+### 5.2. Architecture: Pass-0-Untied Dynamic-Depth Loop (`sushi-dsv41-loop-v2`)
+
+In `sushi-dsv41-loop-v1`, Pass `p = 0` executed **unadapted Stock `L24–35`** (`lora_on = False`), forcing `core_lora` on `p ≥ 1` to simultaneously absorb `100%` of static beyond-base domain adaptation (multi-ISA reverse engineering, multi-file SWE, strict DSML tool schemas) *and* perform iterative latent-workspace refinement—compounding static domain shifts across `p = 1, 2` while requiring a separate `T=1` control bundle for single-pass serving.
+
+**`sushi-dsv41-loop-v2`** decouples static domain competence from recurrent multi-pass reasoning on the **exact same Boundary-20 (`L20`) + Stock sidecar cache** (`+0` extra cache bytes, `0` base-weight re-quantization):
+
+```mermaid
+flowchart LR
+    subgraph Cache["Two-Tier Lossless BF16 Cache (5.90 TiB)"]
+        S0["Frozen Stem L0-20<br/>h_20, MLA KV, block-packed cand_20<br/>+ exact Stock label_logp & entropy"]
+    end
+
+    subgraph UntiedTail["Pass-0-Untied Trainable Tail (L24-39, r=64, entry_rank=384)"]
+        A["Frozen Anchor<br/>Layers 20-23"]
+        P0["Pass p=0 (Draft Pass)<br/>Core L24-35 + core_p0 (r=64)<br/>Trained Phase 1, Frozen Phase 2"]
+        E1["Entry Mixer p1<br/>entry.p1.{a,b,gm,gs}<br/>rank=384, 4x mHC"]
+        L1["Pass p=1 (Refinement 1)<br/>Core L24-35 + core_loop (r=64)"]
+        E2["Entry Mixer p2<br/>entry.p2.{a,b,gm,gs}<br/>rank=384, 4x mHC"]
+        L2["Pass p=2 (Refinement 2)<br/>Core L24-35 + core_loop (r=64)"]
+        Coda["Readout Coda L36-39<br/>coda (r=64, Frozen Phase 2)<br/>Preserves DSpark ~50%+ accept"]
+
+        A --> P0
+        P0 -->|"T=1 (@none)"| Coda
+        P0 -->|"s_0 (no_grad in Phase 2)"| E1
+        E1 --> L1
+        L1 -->|"T=2 (@low/@medium)"| Coda
+        L1 -->|"s_1 (1-step trunc BPTT)"| E2
+        E2 --> L2
+        L2 -->|"T=3 (@high/@max)"| Coda
+    end
+
+    S0 --> A
+```
+
+Key architectural invariants of `sushi-dsv41-loop-v2`:
+1. **Step-0 Bitwise Fixed-Point Continuity:** Phase 1 trains `core_p0` (`L24–35`, `r=64`) and `coda` (`L36–39`, `r=64`) at `T = 1`. Before Phase 2 Step 0, `core_p0` and `coda` are frozen (`requires_grad = False`), `core_loop` is warm-started via `core_loop ← core_p0.clone()`, and `entry.{p1, p2}` initialize at exact zero (`gs = 0, b = 0`). At Phase-2 Step 0, `T = 2` and `T = 3` emit **100% bitwise-identical logits to Phase 1 (`T = 1`)** (`0` transition loss spike), guaranteeing that every subsequent loss reduction arises strictly from multi-pass latent refinement.
+2. **`torch.no_grad()` Pass-0 Acceleration (`33%` Faster `T=2`, `35%` Lower `64K` Peak VRAM):** Because both `anchor_h` and `core_p0` are frozen in Phase 2 and `Step-RPO`, Pass `p = 0` builds **zero autograd graph, zero activation checkpoints, and zero backward pass**—reducing core forward+backward evaluations per step from `6 → 4` at `T = 2` and `9 → 7` at `T = 3`.
+3. **Effort-Coupled Dynamic Test-Time Compute From One Resident Bank (`~59 MB/GPU`):** Because `core_p0` and `coda` stay frozen during joint `T ∈ {2, 3}` (`50/50`) Phase-2 training, a single loaded vLLM adapter bank (`cd_omega = 0.0`) natively routes `reasoning_effort = "none" → T = 1` (`1.0×` latency, zero loop overhead), `low/medium → T = 2`, and `high/max → T = 3`, while keeping `L36–39` aligned with the shared `DSpark` speculative drafter and preserving `< 1.5 ms` CUDA-Graph `.copy_()` adapter hot-swapping.
+
+---
+
+### 5.3. Round 2 Dataset (`14,962` Verified Trajectories · `137,217,011` Tokens · `1K → 64K`)
+
+Curated from **`18,121` execution-verified rollouts** down to **`14,962` encoded trajectories** (`14,662` train [`14,285` `≤ 32K` + `377` `32K–64K`] + `300` frozen validation, `drop_not_truncate=True`, `100%` EOS-verified, `14,321 / 14,337 = 99.89%` exact vLLM server `prompt_tokens` parity, `0%` overlap with all held-out benchmarks):
+
+| Domain Slice | Train (`≤32K` / `>32K`) | Frozen Val | Total Encoded | Avg Turns | Avg Asst Tok | Verification & Curation Gate | Loss Mode |
+|---|---:|---:|---:|---:|---:|---|---|
+| **`gamere`** *(C++ vtables/ECS, Unity IL2CPP/C#, Java, Godot 3/4 `.pck`/`.gdc`/`GDExtension`, SPIR-V/BCn, Cross-ISA Matching Decomp)* | `2,694` (`2,669 / 25`) | `54` | **`2,748`** (`18.4%`) | `9.38` | `4,384` | `99.7%` in-loop offline Docker compiler/byte-match/vector verified (`graphics_shader_re` subfamily held out in Val) | CE + `0.2` Stock KL + Early-Think |
+| **`softre`** *(Win64 `PE32+`, Stripped `Rust` & `Go`, Bytecode VMs/`.wasm`/Lua 5.4, Wire Protocols, `CFF`/`MBA`/`SIMD`, Android `JNI`/GDB)* | `2,430` (`2,178 / 252`) | `50` | **`2,480`** (`16.6%`) | `12.67` | `6,387` | `99.8%` in-loop offline Docker execution verified (`rust_go_re` subfamily held out in Val) | CE + `0.2` Stock KL + Early-Think |
+| **`embeddedre`** *(Bare-Metal Cortex-M/RV32/SVD, `SPI`/`QSPI`/`NAND`/`.dtb`, `I2C`/`SMBus`, `UART`/ARM `SWD`, `JTAG`/CoreSight, `CAN-FD`/`UDS`/ECU `.dbc`)* | `2,204` (`2,190 / 14`) | `45` | **`2,249`** (`15.0%`) | `6.89` | `3,657` | `94.9%` in-loop offline Docker `dtc`/`cantools`/cross-ELF verified (`firmware_re` subfamily held out in Val) | CE + `0.2` Stock KL + Early-Think |
+| **`swe`** *(Multi-File Systems & Terminal Repository Bugfixing across `C/C++`, `Rust`, `Go`, `Python`)* | `1,813` (`1,757 / 56`) | `37` | **`1,850`** (`12.4%`) | `12.15` | `4,005` | Standalone Docker test-suite verified + `0%` `≥3×` identical-command loop filter (*SWE-Prime*) | CE + `0.2` Stock KL + Early-Think |
+| **`stateful_tool`** *(Multi-Turn Transactional REST/SQL/MCP Sagas + `690` Irrelevance/Missing-Arg Abstentions)* | `1,783` (`1,771 / 12`) | `36` | **`1,819`** (`12.2%`) | `4.12` | `785` | `100%` final DB state + rollback invariant verified; `≥ 38%` (`690`) strict tool-abstention guards | CE + `0.2` Stock KL |
+| **`coding`** *(Competitive Algorithms: Best-of-2 `shortest_correct` + `CE ≤ 1.15`-Gated `R1-0528` CoTs)* | `1,323` (`1,323 / 0`) | `27` | **`1,350`** (`9.0%`) | `1.00` | `6,159` | Ephemeral air-gapped Docker unit-test verified; Best-of-2 shortest pass prevents `32K` cap-hit bloat | CE + `0.2` Stock KL + Early-Think |
+| **`math`** *(Symbolic & Olympiad Proofs)* | `536` (`536 / 0`) | `11` | **`547`** (`3.7%`) | `1.00` | `3,157` | Deterministic `SymPy` / exact algebraic equivalence verified | CE + `0.2` Stock KL + Early-Think |
+| **`science`** *(Graduate Physics, Chemistry & Quantitative STEM)* | `436` (`436 / 0`) | `10` | **`446`** (`3.0%`) | `1.00` | `2,424` | Programmatic numeric/symbolic tolerance + dual-verifier gated | CE + `0.2` Stock KL + Early-Think |
+| **`retention`** *(`@none` Non-Thinking Chat + `8K–32K` Long-Context RAG/RULER Anchor)* | `1,443` (`1,425 / 18`) | `30` | **`1,473`** (`9.8%`) | `1.00` | `209` | `100%` pure unhinted Stock DS (`0` `<think>` leaks at `@none`) | **KL-only (`CE = 0`)** |
+| **Total Round 2 Corpus** | **`14,662` (`14,285 / 377`)** | **`300`** | **`14,962`** | — | — | **`137,217,011` tokens (`≤4K`: `5,243` · `4K–8K`: `3,188` · `8K–16K`: `4,193` · `16K–32K`: `1,953` · `32K–64K`: `385`)** | — |
+
+Three forensic dataset principles govern Round 2 curation:
+- **Native Headless Sleigh / Ghidra C-Decompiler Inside All RE Sandboxes:** All offline RE Docker sandboxes ship system-wide `radare2 6.2.6` + `r2ghidra` (`pdg`) + `/usr/local/bin/decompile` (`77–268 ms` per offline C-pseudocode lift across stripped `x86-64`, `Win64 PE32+`, headerless `Cortex-M4` `.bin`, `RISC-V`, and `PowerPC` ECU binaries), grounding `7,477` (`50.0%`) multi-turn RE & decompilation trajectories in real tool execution (`loss_mask = 0` on all tool/compiler outputs).
+- **Anti-Echo-Chamber Surprise & Evidence-First Clue Rationalization (`354` Hard Rescues):** Pure Pass-1 self-rollouts have low base prediction surprise (`CE ≈ 0.3–0.4`), under-stimulating the recurrent `entry.{p1,p2}` gates (`sr < 0.10`). Round 2 prunes trivial `2/2` canary solves, blends `CE ≤ 1.15`-gated `671B DeepSeek-R1-0528` competitive proofs for single-turn deductive surprise, and rescues `0/2` frontier misses via an **Evidence-First Clue Ladder**—re-rolling natively under Stock DeepSeek, stripping the clue, dropping any pre-evidence identifier leaks (`1,697` candidates rejected), masking meta-citation sentences while preserving `loss_mask = 1` on `</think>`, and enforcing an exact **`stock_ce ≤ 1.35` sidecar gate**.
+- **Eliminating the `< 1,024`-Token `</think>` Termination Ratchet:** Lowering `short_trace_think_cutoff` from `1024 → 128` restores positive `</think>` termination gradients on concise `@low`/`@high` derivations while Best-of-2 `shortest_correct` selection prevents `32K` reasoning bloat.
+
+---
+
+### 5.4. 4-Stage Post-Training Pipeline (`Phase 1` → `Unified Phase 2` → `Step-RPO` `π₁` → `Outer Iter-2` `π₂`)
+
+1. **Stage 2A — Phase 1 Single-Pass Domain Specialist (`T = 1`, `core_p0` + `coda`, `600` Steps):**
+   - Trained on `torchrun --nproc_per_node=8` (`DP=2 × PP=4` `[4,5,5,5]`, `grad_accum = 24` with intra-step cross-bucket/cross-domain interleaving = `48` sequences/step, `lr = 3.0e-5 → 3.0e-6`, `warmup = 60`, `0.2` exact Stock KL).
+   - **Fast QR + `192×192` Rank-64 Orthonormal SVD Checkpoint Soup:** Merges `[76%, 88%, 100%]` milestone checkpoints ($\alpha = [0.25, 0.35, 0.40]$, `retained_energy ≥ 0.99`) factored as unit-orthonormal $A_{\text{soup}}$ and singular-scaled $B_{\text{soup}}$ (avoiding $\sqrt{S}$ small-singular-value gradient saddles), auto-selected against `best` and `final` on `val_l20_cache` (`300` traces) at `T = 1`.
+2. **Stage 2B — Unified Phase 2 Multi-Depth Recurrent Refinement (`T ∈ {2, 3}` `50/50`, `550` Steps + `10`-Step `32K–64K` Tail Polish):**
+   - Freezes `core_p0` and `coda`; co-adapts `core_loop` (`r=64`) and untied `entry.{p1, p2}` (`entry_rank = 384`, rsLoRA-scaled `mixer_lr_mult = 1.92×`, `gate_lr_mult = 20×` cold / `3×` warm) in a single cosine schedule (`550` steps on `≤ 32K` + capped `10`-step `lr = 3.0e-6` polish on the `377` `32K–64K` traces so long-horizon context generalizes without shifting the length prior).
+   - Maintains an on-CPU `FP32` Cosine-Tail Polyak EMA (`β = 0.992` over the final `40%` of steps) and selects the winning checkpoint (`ema_final` vs. `best` vs. `final`) strictly on **mean active loop depth `0.5 * (val_ce_T2 + val_ce_T3)`**.
+3. **Stage 2C — Nats-Per-Token Prefix-Forked `Step-RPO` (`1,000` Pairs Across `5` Failure Buckets, `100` Steps → Locks `π₁`):**
+   - Pairs verified winners against matched-effort losers across `5` targeted failure modes (`reasoning_wrong_answer` [`427`], `hard_re_tool` [`200`], `anti_loop_caphit` [`190`], `horizon_20turn` [`119`], and container-snapshotted multi-turn `swe_p2p_fork` [`64`]), strictly excluding `val_task_ids` and masking shared prefix turns `1..k-1` to `loss_mask = 0` for exact suffix credit assignment.
+   - Normalizes preference log-ratios in **nats per supervised token** (`β = 2.0`, eliminating the `8,000×` raw token-sum length bias on `32K` cap-hit losers), precomputes exact reference margins under $\pi_{\text{ref}} = \pi_{\text{Phase2-winner}}^{(d)}$ (`d ∈ {2, 3}`), and executes `y_win` (`+c + 0.5·CE_win + 0.1·KL_stock`) and `y_lose` (`-c + 0.1·KL_stock`) as sequential `1F1B` microbatches at **`1×` single-sequence VRAM**.
+4. **Stage 2D — Self-Play Outer Iteration 2: `ReST^EM` + `Adaptive-G (2 → 6)` Same-Policy `Group/Step-RPO` (`π₁ → π₂`):**
+   - Serves `π₁` (`cd_omega = 0.0`) over the `~1,800`-task frontier hard pool (tasks where unhinted Stock scored `0/2`, replacing earlier clue-assisted solves with pure unhinted `π₁` discoveries), exports `L20` shards **only** for new solves (`~0.8 TiB`), and merges a **zero-copy `50/50` `[New Solves + 9-Domain Iter-1 Replay]` manifest** (preventing `0.2` Stock KL drift on unrepresented domains with `0` replay re-export cost).
+   - Runs `130`-step continuation SFT (`lr = 1.2e-5`, `gate_lr_mult = 3.0`, frozen `core_p0 + coda`) + `80`-step same-policy `π₁`-vs-`π₁` `Group/Step-RPO` (`lr = 8.0e-6`, `gate_lr_mult = 2.0`), promoting `π₂` over `π₁` only if it passes a **monotonic 3-seed paired sign-flip gate** (`0` downside risk).
+
+---
+
+### 5.5. Systems Engineering Enabling `5.90 TiB` / `64K` Training on `8× CMP 170HX` (`1,280 W` Cap)
+
+- **8-GPU Async Multi-Stream Pipelined `L20` Export (`6,050–6,165 tok/s`, `5.2×` Round 1):** Replaced synchronous single-example 4-stage execution (`2/8` GPUs active at a time, `2,068 tok/s`) with a thread-safe `IndexedCheckpoint` reader and 4-stage `Queue(maxsize=1)` + CUDA-event DMA pipeline across `2 × 4-GPU` workers (`[5,5,5,6]` Stem / `[5,5,5,4]` Tail), eliminating per-example `empty_cache()` sync barriers and driving all `8/8` GPUs simultaneously at **`98.5%` (`1,261 / 1,280 W`)** cluster power utilization under [`gpu-power-pool`](https://github.com/repeaterdroid/gpu-power-pool) (`160 W` base, `300 W` dynamic boost ceiling, `45–53 °C` core, `0` uncorrected ECC).
+- **Two-Tier Local NVMe + `5GbE` `HTTP/1.1 206 Range` Lossless `BF16` Cache Streaming:** Rather than quantizing `h_20` to `FP8`, `100K`-token `safetensors` shards spill seamlessly past local NVMe capacity over wired `5GbE` to a multi-drive `HTTP/1.1 206 Partial Content` range server (`>300 MB/s` wire throughput + local `/tmp` ring prefetching vs. `~40 MB/s` trainer consumption = **`0.0 ms` GPU I/O stall** across all `5.90 TiB`).
+- **Switch-Local `DP=2 × PP=4` Multi-Process `torchrun` & `SM80` `BF16` Tensor-Core LoRA Kernels:** Eliminates single-process Python GIL contention (`1` rank/GPU), keeps `≤ 32K` microbatches (`97.4%` of corpus) inside PCIe switch-local 4-GPU islands (`0` slow root-complex `PHB` crossings, `20 ms` `262 MB` BF16 LoRA AllReduce), replaces `O(T log T)` `64K` MLA candidate sorts with `torch.topk`, and runs all `r=64` LoRA and `256`-expert router projections on `SM80` `BF16` Tensor Cores (`FP32` register accumulation).
+
+---
+
+### 5.6. Zero-Overlap Held-Out Evaluation & Companion Benchmark ([`Frontier-RE-Agent-Bench v1.0`](https://github.com/repeaterdroid/frontier-re-agent-bench))
+
+To evaluate Round 2 without benchmark saturation or agent-harness confounds, we built and open-sourced **[`Frontier-RE-Agent-Bench v1.0`](https://github.com/repeaterdroid/frontier-re-agent-bench)** (`340` air-gapped Docker tasks across a single calibrated **`100 Standard · 100 Hard · 140 Extreme`** difficulty gradient and `6` capability domains: byte-exact `-O2`/`-O3` C11, C++17 `_ZTV*`/`_ZThn` vtable, NVIDIA `SM80` `.cubin` SASS & `spirv-opt -O` shader decompilation; unmapped silicon-MMIO + XOR-masked computed-goto bare-metal firmware; `4.6K–4.9K` LOC `6+` bug polyglot systems repos; and zero-slack `15`-RPC `29`-tool transactional sagas; `340 / 340` cleanroom oracles verified, `0%` overlap with Round 2 training).
+
+Round 2 checkpoints (`Stock` vs. `Phase 1 T=1` vs. `Phase 2 T=2,3` vs. `Step-RPO π₁` vs. `Iter-2 π₂`) are gated under a strict **two-tier evaluation protocol**:
+1. **Confound-Free Internal Checkpoint Selection:** Minimal `20`-turn `4`-tool reference loop (`eval_suite.frontier_bench_eval --mode eval`, `cd_omega = 0.0`) + 3-seed LiveCodeBench v6 (`all33`), GSM8K (`1,319`), BFCL v3 (incl. `live_irrelevance`), IFEval (`541`), RULER `16K/32K/64K`, and `/metrics` `DSpark` acceptance `τ`, tested via exact paired two-sided sign-flip / McNemar tests.
+2. **Cross-Model Frontier Parity Showdown:** Evaluating the winning local vLLM checkpoint (`--runner agy-sdk-vllm`) head-to-head against frontier cloud coding agents (`--runner agy-cli`) inside the **identical Google Antigravity `localharness` runtime** (`eval_suite.agy_unified_eval --suite unified`).
 
 ---
 
